@@ -31,8 +31,5 @@ This is an early prototype built in a few days.
 
 Known issues: the gate passes long noises such as typing; Whisper can invent a word from a short noise; there is no "forget" button, no backup and no automatic retention yet. Parts of the code comments and a few app messages are in French. The Bluetooth device is still named `Bracelet-test`.
 
-## ⚠️ Recording people
-This device records the people around you. **It has no recording light** in this build. In many places, recording someone without consent is illegal (in France: art. 226-1 of the Criminal Code). Tell people, get their consent, and know where the data goes: your server (through whatever terminates your HTTPS), **Groq** for transcription, **Anthropic** if you use Ask, and **any AI** you give the access password to. You are responsible for your use.
-
 ## Licence
 Code: MIT (see `LICENSE`). The Mnemo name and logos are not included. Opus (BSD) is downloaded from Xiph.Org by `scripts/get-opus.sh`; FireRedVAD and bge-m3 are downloaded under their own licences.
