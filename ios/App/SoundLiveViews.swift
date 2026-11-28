@@ -1,0 +1,127 @@
+import BraceletCore
+import Charts
+import SwiftUI
+
+enum SoundScale {
+    static let range = 20.0 ... 105.0
+    /// dBFS mesurés sur la puce -> dB approximatifs, non étalonnés.
+    static func decibels(_ dbfs: Double) -> Double { dbfs + SoundLevel.approximateOffset }
+    static func fraction(_ dbfs: Double) -> CGFloat {
+        let value = min(max(decibels(dbfs), range.lowerBound), range.upperBound)
+        return CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound))
+    }
+}
+
+/// État, niveau, barre et seuil (trait orange).
+struct SoundMeter: View {
+    let sample: SoundSample
+    let gating: Bool
+    var compact = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+            Text(!gating ? "Sending everything" : sample.open ? "Sending sound" : "Silence · not sending")
+                .textStyle(compact ? 16 : 18, .bold, sample.open || !gating ? Theme.green : Theme.textMuted)
+            Text("\(Int(SoundScale.decibels(sample.sound.level))) dB").textStyle(compact ? 30 : 44, .bold)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.track)
+                    Capsule().fill(sample.open ? Theme.green : Theme.accent)
+                        .frame(width: g.size.width * SoundScale.fraction(sample.sound.level))
+                    Rectangle().fill(Theme.orange).frame(width: 3, height: 30)
+                        .offset(x: g.size.width * SoundScale.fraction(sample.sound.threshold))
+                }
+                .frame(height: 16)
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 34)
+            .animation(.easeOut(duration: 0.25), value: sample.sound.level)
+            Text("8 s average \(Int(SoundScale.decibels(sample.sound.floor))) dB · threshold \(Int(SoundScale.decibels(sample.sound.threshold))) dB (approximate)")
+                .textStyle(13, .regular, Theme.textMuted)
+        }
+    }
+}
+
+struct SoundMeterCard: View {
+    let sample: SoundSample
+    let gating: Bool
+
+    var body: some View {
+        SoundMeter(sample: sample, gating: gating)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .card()
+    }
+}
+
+/// Niveau (bleu) et seuil (orange) des dernières secondes.
+struct SoundHistoryChart: View {
+    let samples: [SoundSample]
+
+    var body: some View {
+        Chart {
+            ForEach(samples) { s in
+                LineMark(x: .value("Time", s.time), y: .value("dB", SoundScale.decibels(s.sound.level)), series: .value("Curve", "level"))
+                    .foregroundStyle(Theme.accent)
+                LineMark(x: .value("Time", s.time), y: .value("dB", SoundScale.decibels(s.sound.threshold)), series: .value("Curve", "threshold"))
+                    .foregroundStyle(Theme.orange)
+            }
+        }
+        .chartYScale(domain: SoundScale.range)
+        .chartXAxis(.hidden)
+        .accessibilityLabel("Recent sound level and threshold")
+    }
+}
+
+/// En haut de Settings : l'essentiel en direct, et « See more » vers la page Sound level.
+struct SoundSummaryCard: View {
+    @EnvironmentObject private var bracelet: BraceletManager
+    let seeMore: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let last = bracelet.soundHistory.last, bracelet.boardRecording {
+                SoundMeter(sample: last, gating: bracelet.boardGating, compact: true)
+                SoundHistoryChart(samples: bracelet.soundHistory).frame(height: 90)
+            } else {
+                Text("Sound level").textStyle(16, .bold)
+                Text("The live level appears while the bracelet is connected and recording.")
+                    .textStyle(14, .regular, Theme.textSoft)
+            }
+            Button(action: seeMore) {
+                Text("See more ›")
+                    .textStyle(15, .bold, Theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .card()
+    }
+}
+
+/// Demande les mesures au bracelet seulement tant que cet écran est visible et l'app au premier plan.
+private struct LiveSound: ViewModifier {
+    @EnvironmentObject private var bracelet: BraceletManager
+    @Environment(\.scenePhase) private var scenePhase
+    let viewer: String
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                visible = true
+                bracelet.setViewingLevel(scenePhase == .active, by: viewer)
+            }
+            .onDisappear {
+                visible = false
+                bracelet.setViewingLevel(false, by: viewer)
+            }
+            .onChange(of: scenePhase) { _, phase in bracelet.setViewingLevel(visible && phase == .active, by: viewer) }
+    }
+}
+
+extension View {
+    func showsLiveSound(as viewer: String) -> some View { modifier(LiveSound(viewer: viewer)) }
+}

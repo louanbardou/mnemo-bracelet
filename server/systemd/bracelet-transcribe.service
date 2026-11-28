@@ -1,0 +1,23 @@
+[Unit]
+Description=Bracelet transcription (Groq Whisper) and journal
+After=network-online.target bracelet-worker.service
+[Service]
+User=__USER__
+WorkingDirectory=__APP__/pipeline/agent
+ExecStart=__APP__/pipeline/venv/bin/python __APP__/pipeline/agent/transcribe.py
+Environment=DATA=/var/lib/bracelet HF_HUB_OFFLINE=1
+Restart=always
+RestartSec=20
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=__APP__
+ReadWritePaths=/var/lib/bracelet
+InaccessiblePaths=-/var/lib/bracelet/token -/var/lib/bracelet/read_token -/var/lib/bracelet/claude_oauth_token -/var/lib/bracelet/claude -/etc/cloudflared
+PrivateTmp=true
+PrivateDevices=true
+MemoryMax=5G
+[Install]
+WantedBy=multi-user.target

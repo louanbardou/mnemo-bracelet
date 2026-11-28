@@ -1,0 +1,28 @@
+# secrets: never commit
+ios/Secrets.xcconfig
+*.token
+*_token
+*_key
+*_password
+.env*
+# recordings may contain voices
+recordings/
+backup/
+*.wav
+*.bseg
+*.ogg
+*.opuspackets
+!ios/BraceletCore/Tests/BraceletCoreTests/Fixtures/sine440.opuspackets
+# build products
+third_party/
+build/
+build-*/
+*.xcodeproj/
+ios/App/Info.plist
+.build/
+.swiftpm/
+DerivedData/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
