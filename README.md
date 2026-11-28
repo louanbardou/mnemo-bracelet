@@ -1,35 +1,47 @@
-<p align="center"><img src="brand/mnemo-appicon-dark.png" width="140" alt="Mnemo"></p>
+<p align="center"><img src="brand/mnemo-appicon-dark.png" width="130" alt="Mnemo"></p>
 
-# Mnemo — build your own voice-journal bracelet
+# Mnemo 🎙️
 
-A DIY wearable that records speech, sends it to your iPhone and **your own server**, transcribes it, keeps a searchable daily journal and lets you ask questions about it.
+I wanted a tiny bracelet that remembers my conversations, so I built one. It records when there is sound, sends it to my iPhone, then to my own server, where it gets transcribed. In the app I can scroll through my day or ask questions about it.
 
 ```
-XIAO nRF52840 + I2S mic  →  iPhone app  →  your Linux server  →  FireRedVAD → Whisper (Groq) → journal → Ask
+bracelet  →  iPhone  →  my server  →  speech detection  →  Whisper  →  journal 📓
 ```
 
-## What you get
-- **Firmware** (Zephyr / nRF Connect SDK 2.7.0): adjustable on-chip sound gate, Opus, encrypted BLE, offline backlog, own protocol (no third-party firmware).
-- **iPhone app** (SwiftUI): Ask, Day, live sound level with threshold sliders, usage funnel.
-- **Server** (Python, systemd): storage, speech detection, transcription, journal, search, agent, optional password-protected access for other AIs.
+It's a student-style side project: it works, it's rough in places, and you can build your own.
 
-## Quick start
-1. Buy the parts: **[docs/HARDWARE.md](docs/HARDWARE.md)** (exact references and wiring).
-2. Follow **[docs/BUILD.md](docs/BUILD.md)**.
-3. How it works: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+## What's inside
+- 🔌 **The bracelet**: a XIAO nRF52840 Sense + a small I2S mic. My own firmware: it skips silence (you can tune how much), compresses with Opus, sends over encrypted Bluetooth, and keeps the audio if your phone is out of range.
+- 📱 **The app** (SwiftUI): your day hour by hour, a live sound level with sliders, a little funnel showing how much you listen / send / keep, and an "Ask" tab.
+- 🖥️ **The server** (Python): stores everything, finds the speech (FireRedVAD), transcribes it (Whisper on Groq), writes a daily journal and lets you search it. You can even let another AI read it with a password.
 
-## Honest status
-This is an early prototype built in a few days.
+## Build yours
+1. 🛒 Get the parts → **[Hardware list + wiring](docs/HARDWARE.md)**
+2. 🛠️ Follow the steps → **[Build guide](docs/BUILD.md)**
+3. 🤓 Curious how it works? → **[Architecture](docs/ARCHITECTURE.md)**
 
-| Works on real hardware (author) | Not tested yet |
-|---|---|
-| mic capture, Opus, encrypted BLE to Mac and iPhone | **battery operation, battery life**, charging behaviour |
-| app → server → transcription → journal | app in background / locked screen |
-| offline backlog (from a Mac client) | offline backlog with the iPhone |
-| sound gate (still being tuned) | latest power optimisations, end to end |
-| | `server/install.sh` and this guide **on a fresh setup** |
+## Where it's at
+**Works for me ✅**
+- mic, compression, encrypted Bluetooth with Mac and iPhone
+- iPhone → server → transcription → journal
+- keeping audio while disconnected (tested from a Mac)
+- the silence filter (still tweaking it)
 
-Known issues: the gate passes long noises such as typing; Whisper can invent a word from a short noise; there is no "forget" button, no backup and no automatic retention yet. Parts of the code comments and a few app messages are in French. The Bluetooth device is still named `Bracelet-test`.
+**Not tested yet 🚧**
+- running on battery, and how long it lasts
+- the app in the background / with the screen locked
+- catching up after a disconnection with the iPhone
+- my latest power-saving changes
+- the build guide and server install script on a fresh machine (tell me where it breaks!)
+
+**Known quirks 🐛**
+- typing and other long noises get through the silence filter
+- Whisper sometimes invents a word out of a short noise
+- no "forget this" button, no backup, no auto-delete yet
+- some comments and app messages are still in French 🇫🇷
+- the bracelet still shows up as `Bracelet-test` over Bluetooth
 
 ## Licence
-Code: MIT (see `LICENSE`). The Mnemo name and logos are not included. Opus (BSD) is downloaded from Xiph.Org by `scripts/get-opus.sh`; FireRedVAD and bge-m3 are downloaded under their own licences.
+Code is MIT, do what you like with it. The Mnemo name and logo aren't included.
+
+Opus, FireRedVAD and bge-m3 are downloaded separately and keep their own licences.
