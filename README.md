@@ -34,8 +34,5 @@ Known issues: the gate passes long noises such as typing; Whisper can invent a w
 ## ⚠️ Recording people
 This device records the people around you. **It has no recording light** in this build. In many places, recording someone without consent is illegal (in France: art. 226-1 of the Criminal Code). Tell people, get their consent, and know where the data goes: your server (through whatever terminates your HTTPS), **Groq** for transcription, **Anthropic** if you use Ask, and **any AI** you give the access password to. You are responsible for your use.
 
-## ⚠️ Batteries
-LiPo cells can catch fire. Use a protected cell, check for shorts, never charge unattended while prototyping.
-
 ## Licence
 Code: MIT (see `LICENSE`). The Mnemo name and logos are not included. Opus (BSD) is downloaded from Xiph.Org by `scripts/get-opus.sh`; FireRedVAD and bge-m3 are downloaded under their own licences.
