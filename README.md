@@ -2,25 +2,29 @@
 
 # Mnemo 🎙️
 
-I wanted a tiny bracelet that remembers my conversations, so I built one. It records when there is sound, sends it to my iPhone, then to my own server, where it gets transcribed. In the app I can scroll through my day or ask questions about it.
+**Basically, this is amazing.** 🤯
+
+It's a tiny bracelet that remembers your conversations. You talk, and a few minutes later it's all there on your phone: written down, sorted by day, with little summaries. Then you can just *ask* it stuff.
+
+And the best part: it's **your** bracelet, **your** app and **your** server. I built it as a side project, and you can build one too. 💪
 
 ```
-bracelet  →  iPhone  →  my server  →  speech detection  →  Whisper  →  journal 📓
+bracelet  →  iPhone  →  your server  →  speech detection  →  Whisper  →  journal 📓
 ```
 
-It's a student-style side project: it works, it's rough in places, and you can build your own.
+It's still a student project: rough in places, but it works and it's honestly so cool.
 
-## What's inside
+## What's inside 👀
 - 🔌 **The bracelet**: a XIAO nRF52840 Sense + a small I2S mic. My own firmware: it skips silence (you can tune how much), compresses with Opus, sends over encrypted Bluetooth, and keeps the audio if your phone is out of range.
 - 📱 **The app** (SwiftUI): your day hour by hour, a live sound level with sliders, a little funnel showing how much you listen / send / keep, and an "Ask" tab.
 - 🖥️ **The server** (Python): stores everything, finds the speech (FireRedVAD), transcribes it (Whisper on Groq), writes a daily journal and lets you search it. You can even let another AI read it with a password.
 
-## Build yours
+## Build yours 🚀
 1. 🛒 Get the parts → **[Hardware list + wiring](docs/HARDWARE.md)**
 2. 🛠️ Follow the steps → **[Build guide](docs/BUILD.md)**
 3. 🤓 Curious how it works? → **[Architecture](docs/ARCHITECTURE.md)**
 
-## Where it's at
+## Where it's at (being honest) 😅
 **Works for me ✅**
 - mic, compression, encrypted Bluetooth with Mac and iPhone
 - iPhone → server → transcription → journal
@@ -31,7 +35,7 @@ It's a student-style side project: it works, it's rough in places, and you can b
 - running on battery, and how long it lasts
 - the app in the background / with the screen locked
 - catching up after a disconnection with the iPhone
-- my latest power-saving changes
+- my latest power-saving changes (no idea yet how much they save)
 - the build guide and server install script on a fresh machine (tell me where it breaks!)
 
 **Known quirks 🐛**
@@ -41,7 +45,7 @@ It's a student-style side project: it works, it's rough in places, and you can b
 - some comments and app messages are still in French 🇫🇷
 - the bracelet still shows up as `Bracelet-test` over Bluetooth
 
-## Licence
+## Licence 📄
 Code is MIT, do what you like with it. The Mnemo name and logo aren't included.
 
 Opus, FireRedVAD and bge-m3 are downloaded separately and keep their own licences.
