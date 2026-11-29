@@ -15,6 +15,11 @@ enum AppTab: String, CaseIterable {
 struct RootView: View {
     @State private var tab = RootView.initialTab
     private let source = RootView.makeSource()
+    private let museSender = RootView.makeMuseSender()
+    @ObservedObject private var health = HealthMonitor.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var musicFilter: MusicFilter
+    @State private var showHealth = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,14 +29,39 @@ struct RootView: View {
                 page(.day) { DayView() }
                 page(.settings) { SettingsView() }
             }
+            HealthBanner(problems: health.problems) { showHealth = true }
             TabBar(selection: $tab)
         }
         .background(Theme.background.ignoresSafeArea())
         .environment(\.conversationSource, source)
+        .environment(\.museSender, museSender)
         .environment(\.openSettingsTab) { tab = .settings }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .sheet(isPresented: $showHealth) {
+            NavigationStack {
+                HealthView()
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { showHealth = false } } }
+            }
+            .tint(Theme.accent)
+            .preferredColorScheme(.dark)
+        }
+        // Musique sur enceinte : l'état affiché en haut des écrans, seulement tant que l'app est visible.
+        .task(id: [scenePhase == .active, musicFilter.enabled]) {
+            if scenePhase == .active { await musicFilter.watch() }
+        }
+        // Au retour à l'écran, puis régulièrement tant que l'app est visible.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await health.refresh()
+                try? await Task.sleep(for: .seconds(health.state.failures > 0 ? 60 : HealthMonitor.visibleInterval))
+            }
+        }
+        #if DEBUG
+        .onAppear { if DebugOptions.value(after: "-openScreen") == "health" && tab != .settings { showHealth = true } }
+        #endif
     }
 
     private func page<Content: View>(_ value: AppTab, @ViewBuilder content: () -> Content) -> some View {
@@ -54,6 +84,13 @@ struct RootView: View {
     private static func makeSource() -> any ConversationDataSource {
         #if DEBUG
         if DebugOptions.sampleData { return SampleConversationSource() }
+        #endif
+        return RemoteConversationSource()
+    }
+
+    private static func makeMuseSender() -> any MuseSender {
+        #if DEBUG
+        if DebugOptions.sampleData { return SampleMuseSender() }
         #endif
         return RemoteConversationSource()
     }

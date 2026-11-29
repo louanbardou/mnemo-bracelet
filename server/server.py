@@ -4,7 +4,9 @@
 PUT /bracelet/api/segments/<name>.bseg   store one segment (idempotent), build a playable .ogg
 GET /bracelet/api/segments                 list
 GET /bracelet/api/files/<day>/<name>       download .bseg or .ogg
-Everything requires "Authorization: Bearer <token>". Nothing is ever deleted or overwritten.
+POST /bracelet/api/ask, /bracelet/api/task, /bracelet/api/delete  forwarded to the Ask service (read key)
+GET /mnemo/tasks/next                      forwarded to the task queue (its own key)
+Everything else requires "Authorization: Bearer <token>". No audio file is ever deleted or overwritten.
 """
 import hashlib, hmac, json, os, re, shutil, sqlite3, struct, sys, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +16,7 @@ DATA = Path(os.environ.get("DATA", "/var/lib/bracelet"))
 TOKEN = (DATA / "token").read_text().strip()
 PORT = int(os.environ.get("PORT", 3017))
 ASK_URL = os.environ.get("ASK_URL", "http://127.0.0.1:3018/ask")
+QUEUE_URL = os.environ.get("QUEUE_URL", "http://127.0.0.1:3019")
 MAX_BODY = 8 * 1024 * 1024
 MIN_FREE = int(os.environ.get("MIN_FREE", 5 * 1024 ** 3))  # full disk: refuse, the phone keeps its copy
 NAME = re.compile(r"^rec_(\d{8})_\d{6}_\d{3}(_\d+)?\.bseg$")
@@ -183,11 +186,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def task_queue(self):
+        """Forward the one public queue route; the queue service checks its own key."""
+        if self.path != "/mnemo/tasks/next":
+            return self.reply(404, {"error": "not found"})
+        request = urllib.request.Request(QUEUE_URL + self.path, headers={
+            "Authorization": self.headers.get("Authorization", ""),
+            "X-Client": self.headers.get("CF-Connecting-IP", "local")})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as r:
+                status, data = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            status, data = e.code, e.read()
+        except OSError:
+            return self.reply(503, {"error": "unavailable"})
+        if status == 204:
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store, private")
+            return self.end_headers()
+        self.reply(status, data=data)
+
     def do_GET(self):
         route = self.path.split("?")[0]
         if route == "/mnemo/ia" or route.startswith("/mnemo/ia/"):
             return self.external_ai()
-        if route in ("/bracelet/api/day", "/bracelet/api/conversation", "/bracelet/api/history"):
+        if route == "/mnemo/tasks" or route.startswith("/mnemo/tasks/"):
+            return self.task_queue()
+        if route in ("/bracelet/api/day", "/bracelet/api/conversation", "/bracelet/api/history", "/bracelet/api/health",
+                     "/bracelet/api/music"):
             # journal views: the isolated service checks the read key
             return self.forward(urllib.request.Request(ASK_URL.rsplit("/", 1)[0] + self.path[len("/bracelet/api"):],
                                                        headers={"Authorization": self.headers.get("Authorization", "")}))
@@ -206,18 +232,20 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
-        """Forward questions to the isolated agent service, which checks its own read key."""
+        """Forward questions, tasks and deletions to the isolated agent service, which checks its own read key."""
         self.close_connection = True
-        if self.path != "/bracelet/api/ask":
+        limits = {"/bracelet/api/ask": 8192, "/bracelet/api/task": 32768, "/bracelet/api/delete": 8192}
+        if self.path not in limits:
             return self.reply(404, {"error": "not found"})
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             return self.reply(411, {"error": "length required"})
-        if not 2 <= length <= 8192:
+        if not 2 <= length <= limits[self.path]:
             return self.reply(413, {"error": "bad size"})
         body = self.rfile.read(length)
-        return self.forward(urllib.request.Request(ASK_URL, body, {"Authorization": self.headers.get("Authorization", ""),
+        url = ASK_URL if self.path == "/bracelet/api/ask" else ASK_URL.rsplit("/", 1)[0] + self.path[len("/bracelet/api"):]
+        return self.forward(urllib.request.Request(url, body, {"Authorization": self.headers.get("Authorization", ""),
                                                                    "Content-Type": "application/json"}))
 
     def do_PUT(self):

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Diagnostics : l'entonnoir du jour. Le détail est dans Settings > Usage over time.
+/// Diagnostics : l'entonnoir du jour. Le détail est dans Settings > Efficiency.
 struct UsageSection: View {
     @Environment(\.conversationSource) private var source
     @State private var report: DayReport?
@@ -17,7 +17,7 @@ struct UsageSection: View {
                 ProgressView()
             }
         } footer: {
-            Text("Hour by hour and day by day: Settings > Usage over time.")
+            Text("Hour by hour and day by day: Settings > Efficiency.")
         }
         .listRowBackground(Theme.card)
         .task {

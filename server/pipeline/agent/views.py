@@ -1,6 +1,6 @@
 """Read-only data for the app's Day screen."""
-import datetime as dt, json
-import journal
+import datetime as dt, json, sqlite3
+import journal, songfilter
 
 
 FRAME_MS = 320 / (32_000_000 / 31 / 64) * 1000
@@ -88,7 +88,10 @@ def day(db, date, now_ms=None):
         a, b = bounds.get(h["hour"], (0, 0))
         h.update(funnel(db, spans, a, b))
     conversations = []
+    waiting_check = songfilter.held_back(db, now_ms)  # shown once Spotify has been checked
     for cid, start, end in db.execute("SELECT id,start_ms,end_ms FROM conversations WHERE start_ms>=? AND start_ms<? ORDER BY start_ms", (lo, hi)).fetchall():
+        if cid in waiting_check:
+            continue
         s = db.execute("SELECT title,summary FROM summaries WHERE conversation_id=?", (cid,)).fetchone()
         first = db.execute("SELECT text FROM utterances WHERE conversation_id=? ORDER BY start_ms LIMIT 1", (cid,)).fetchone()
         langs = [r[0] for r in db.execute("SELECT DISTINCT lang FROM utterances WHERE conversation_id=? AND lang IS NOT NULL", (cid,))]
@@ -99,7 +102,19 @@ def day(db, date, now_ms=None):
     last = db.execute("SELECT MAX(end_ms) FROM utterances WHERE start_ms>=? AND start_ms<?", (lo, hi)).fetchone()[0]
     received = db.execute("SELECT COUNT(*) FROM segments WHERE start_ms>=? AND start_ms<?", (lo, hi)).fetchone()[0]
     return {"date": date, "hours": hours, "conversations": conversations, "waiting_s": round(waiting, 1),
-            "transcribed_until_ms": last, "files_received": received}
+            "transcribed_until_ms": last, "files_received": received, "overview": overview(db, date)}
+
+
+def overview(db, date):
+    """Blocks written by the night run (chapters.py), in time order; empty until then."""
+    try:
+        row = db.execute("SELECT blocks FROM day_overview WHERE day=?", (date,)).fetchone()
+    except sqlite3.OperationalError:  # the night run has never run
+        return []
+    blocks = json.loads(row[0]) if row else []
+    for b in blocks:  # the app reads start_ms as an integer and sends it back to delete a block
+        b.update({k: int(b[k]) for k in ("start_ms", "end_ms") if k in b})
+    return blocks
 
 
 def history(db, days=90, now_ms=None):
@@ -122,7 +137,7 @@ def history(db, days=90, now_ms=None):
 
 
 def conversation(db, cid):
-    if not db.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
+    if not db.execute("SELECT 1 FROM conversations WHERE id=? AND start_ms>=0", (cid,)).fetchone():
         return None
     s = db.execute("SELECT summary,tasks FROM summaries WHERE conversation_id=?", (cid,)).fetchone()
     lines = [{"time_ms": ms, "text": text, "lang": lang, "uncertain": bool(u)} for ms, text, lang, u in db.execute(

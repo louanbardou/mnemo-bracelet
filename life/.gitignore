@@ -1,0 +1,11 @@
+# personal settings and exported data: never commit
+config.json
+gcal_urls.txt
+*.db
+*.db-wal
+*.db-shm
+sync_status.json
+health_watch.json
+notified.json
+*.log
+build/

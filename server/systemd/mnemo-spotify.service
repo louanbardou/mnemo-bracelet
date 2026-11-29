@@ -1,0 +1,21 @@
+[Unit]
+Description=Mnemo Spotify: what is playing every 2 s, history every hour
+After=network-online.target
+[Service]
+User=__USER__
+WorkingDirectory=__APP__/pipeline/agent
+ExecStart=__APP__/pipeline/venv/bin/python -B __APP__/pipeline/agent/spotify.py poll
+Environment=DATA=/var/lib/bracelet LIFE_DIR=/var/lib/mnemo-life
+Restart=always
+RestartSec=60
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=__APP__
+ReadWritePaths=/var/lib/mnemo-life
+InaccessiblePaths=-/var/lib/bracelet -/etc/cloudflared
+PrivateTmp=true
+PrivateDevices=true
+[Install]
+WantedBy=multi-user.target

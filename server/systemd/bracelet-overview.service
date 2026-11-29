@@ -1,0 +1,25 @@
+[Unit]
+StartLimitBurst=10
+StartLimitIntervalSec=12h
+Description=Mnemo night overview of past days (at most 8 blocks)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__APP__/pipeline/agent
+ExecStart=__APP__/pipeline/venv/bin/python -B __APP__/pipeline/agent/chapters.py nightly
+Environment=DATA=/var/lib/bracelet HF_HUB_OFFLINE=1
+TimeoutStartSec=2h
+Restart=on-failure
+RestartSec=20min
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=__APP__
+ReadWritePaths=/var/lib/bracelet
+InaccessiblePaths=-/var/lib/bracelet/token -/var/lib/bracelet/read_token -/var/lib/bracelet/claude_oauth_token -/var/lib/bracelet/claude -/etc/cloudflared
+PrivateTmp=true
+PrivateDevices=true

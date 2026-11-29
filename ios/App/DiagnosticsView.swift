@@ -29,7 +29,7 @@ struct DiagnosticsView: View {
                 LabeledContent("Best catch-up",
                                value: bracelet.bestCatchUp > 0 ? String(format: "%.1f × real time", bracelet.bestCatchUp) : "not measured yet")
                 LabeledContent("Packet size (MTU)", value: "\(bracelet.mtu)")
-                LabeledContent("Discarded after Pause/Stop", value: frames(s.discardedAfterStop))
+                LabeledContent("Discarded after Stop", value: frames(s.discardedAfterStop))
                 LabeledContent("Silence skipped", value: frames(s.silentFrames))
                 LabeledContent("Sound gate now", value: !bracelet.boardGating ? "off (sends everything)" : bracelet.gateOpen ? "open" : "closed (silence)")
                 LabeledContent("Lost frames", value: "\(s.missingFrames)")

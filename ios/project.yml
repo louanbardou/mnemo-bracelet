@@ -27,7 +27,8 @@ targets:
           UIColorName: LaunchBackground
           UIImageName: LaunchMark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [bluetooth-central]
+        UIBackgroundModes: [bluetooth-central, fetch]
+        BGTaskSchedulerPermittedIdentifiers: ["$(MNEMO_BUNDLE_ID).health"]
         NSBluetoothAlwaysUsageDescription: "Mnemo connects to your bracelet to receive its audio."
         BraceletUploadToken: $(BRACELET_UPLOAD_TOKEN)
         BraceletReadToken: $(BRACELET_READ_TOKEN)

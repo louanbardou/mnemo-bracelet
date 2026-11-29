@@ -1,16 +1,31 @@
+import BraceletCore
 import Charts
 import SwiftUI
 
 struct DayView: View {
     @Environment(\.conversationSource) private var source
+    #if DEBUG
+    @State private var daysBack = Int(DebugOptions.value(after: "-daysBack") ?? "") ?? 0
+    #else
     @State private var daysBack = 0
+    #endif
     @State private var report: DayReport?
     /// Jour auquel `report` correspond : au retour d'un détail, il reste affiché pendant le rechargement.
     @State private var reportDay: Int?
     private var conversations: [Conversation] { report?.conversations ?? [] }
     @State private var opened: Conversation?
+    /// Jour passé résumé : la liste complète des conversations est repliée.
+    @State private var showAll = false
+    @State private var openBlocks: Set<Date> = []
+    @State private var deletions = DeletionTracker()
+    @State private var deleteErrors: [String: String] = [:]
+    /// Change après une suppression confirmée : la journée est redemandée aussitôt.
+    @State private var reloads = 0
+    private var overview: [OverviewBlock] { daysBack > 0 ? report?.overview ?? [] : [] }
     #if DEBUG
     @State private var autoOpened = false
+    @State private var autoExpanded = false
+    @State private var autoDeleted = false
     #endif
 
     private var day: Date {
@@ -27,7 +42,7 @@ struct DayView: View {
                         .textStyle(13, .regular, Theme.textMuted)
                         .padding(.top, 14)
                         .padding(.bottom, 13)
-                    if let report, !report.hours.isEmpty {
+                    if overview.isEmpty, let report, !report.hours.isEmpty {
                         HourChart(report: report, currentHour: daysBack == 0 ? Calendar.current.component(.hour, from: Date()) : nil)
                             .padding(.bottom, 15)
                     }
@@ -35,17 +50,16 @@ struct DayView: View {
                         EmptyStateCard(title: "Couldn’t load this day", detail: failure)
                     } else if report == nil {
                         ProgressView().tint(.white).frame(maxWidth: .infinity)
-                    } else if conversations.isEmpty {
+                    } else if conversations.isEmpty && overview.isEmpty {
                         EmptyStateCard(
                             title: source.hasSummaries ? "No conversations this day" : "No summaries yet",
                             detail: source.hasSummaries
                                 ? "Nothing to show for this date."
                                 : "Conversations aren’t transcribed or summarised in this app yet. Your recordings are listed in Settings.")
+                    } else if overview.isEmpty {
+                        allConversations
                     } else {
-                        VStack(spacing: 15) {
-                            // La plus récente en haut.
-                            ForEach(conversations.sorted { $0.start > $1.start }, content: row)
-                        }
+                        overviewList
                     }
                 }
                 .padding(.horizontal, Theme.margin)
@@ -56,29 +70,192 @@ struct DayView: View {
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $opened) { ConversationDetailView(conversation: $0) }
-        .task(id: daysBack) {
+        .task(id: Load(daysBack: daysBack, reloads: reloads)) {
             if reportDay != daysBack {
+                deleteErrors = [:]
+                showAll = false
+                openBlocks = []
                 report = nil
                 reportDay = daysBack
             }
             // Tant que l'écran est affiché, il se complète au fil des nouveaux textes.
             while !Task.isCancelled {
+                let ticket = deletions.ticket()
                 let fresh = await source.report(on: day)
-                // Un échec ne remplace jamais une journée déjà affichée.
-                if !Task.isCancelled, fresh.failure == nil || report == nil || report?.failure != nil { report = fresh }
+                // Un échec ne remplace jamais une journée déjà affichée. Une réponse croisée avec une
+                // suppression est ignorée : elle ne doit ni faire réapparaître une carte, ni la retirer
+                // avant la confirmation.
+                if !Task.isCancelled, report == nil || (deletions.accepts(ticket)
+                    && (fresh.failure == nil || report?.failure != nil)) { report = fresh }
                 #if DEBUG
+                if !autoExpanded, let value = DebugOptions.value(after: "-openBlock"), let index = Int(value),
+                   overview.indices.contains(index) {
+                    autoExpanded = true
+                    openBlocks = [Array(overview.reversed())[index].id]
+                }
                 if DebugOptions.has("-openConversation"), !autoOpened {
                     autoOpened = true
                     opened = conversations.first { $0.canOpen }
                 }
+                applyDeleteOptions()
                 #endif
                 try? await Task.sleep(for: .seconds(report?.failure == nil ? 15 : 3))
             }
         }
     }
 
+    private var allConversations: some View {
+        VStack(spacing: 15) {
+            // La plus récente en haut.
+            ForEach(conversations.sorted { $0.start > $1.start }, id: \.rowKey) { conversation in
+                if let target = conversation.deletionTarget {
+                    swipeable(target) { row(conversation) }
+                } else {
+                    row(conversation)
+                }
+            }
+        }
+    }
+
+    private func swipeable<Content: View>(_ target: DeletionTarget, @ViewBuilder content: () -> Content) -> some View {
+        let key = target.key
+        return SwipeToDelete(isDeleting: deletions.isPending(key), error: deleteErrors[key],
+                             requestDelete: { delete(target) },  // sans confirmation (récupérable sur le serveur)
+                             content: content)
+    }
+
+    /// La carte ne disparaît qu'après la réponse du serveur.
+    private func delete(_ target: DeletionTarget) {
+        let key = target.key
+        guard deletions.begin(key) else { return }
+        deleteErrors[key] = nil
+        Task { @MainActor in
+            do {
+                _ = try await source.delete(target)
+                if let report {
+                    withAnimation { self.report = report.removing(report.removal(of: target)) }
+                }
+                deletions.finish(key)
+                reloads += 1
+                UIAccessibility.post(notification: .announcement, argument: "Deleted")
+            } catch {
+                deletions.finish(key)
+                deleteErrors[key] = error.localizedDescription
+                UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
+            }
+        }
+    }
+
+    #if DEBUG
+    private func applyDeleteOptions() {
+        guard DebugOptions.sampleData, !autoDeleted, let value = DebugOptions.value(after: "-deleteNow"),
+              let index = Int(value) else { return }
+        let targets = overview.isEmpty
+            ? conversations.sorted { $0.start > $1.start }.compactMap(\.deletionTarget)
+            : overview.reversed().map(\.deletionTarget)
+        guard targets.indices.contains(index) else { return }
+        autoDeleted = true
+        delete(targets[index])
+    }
+    #endif
+
+    /// Les blocs de la nuit en cartes courtes, le plus récent en haut : au moins trois tiennent à l'écran.
+    private var overviewList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(overview.reversed())) { block in
+                swipeable(block.deletionTarget) { blockCard(block) }
+            }
+            if !conversations.isEmpty {
+                Button { showAll.toggle() } label: {
+                    Text(showAll ? "Hide all conversations" : "All conversations (\(conversations.count)) ›")
+                        .textStyle(15, .bold, Theme.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showAll { allConversations }
+            }
+        }
+    }
+
+    private func blockCard(_ block: OverviewBlock) -> some View {
+        let isOpen = openBlocks.contains(block.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { openBlocks.formSymmetricDifference([block.id]) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("\(block.period) · \(Formats.time.string(from: block.start)) – \(Formats.time.string(from: block.end))")
+                            .textStyle(12.5, .regular, Theme.textMuted)
+                        Spacer(minLength: 6)
+                        if !block.tasks.isEmpty {
+                            Text("\(block.tasks.count) to do").textStyle(12.5, .bold, Theme.orange)
+                        }
+                    }
+                    Text(verbatim: block.title).textStyle(16, .bold).lineLimit(isOpen ? nil : 1)
+                    if !isOpen {
+                        Text(verbatim: block.recap).textStyle(14, .regular, Theme.textSoft).lineLimit(2)
+                    }
+                    HStack(spacing: 8) {
+                        Text(isOpen ? "Show less" : "Show more ›").textStyle(13, .bold, Theme.accent)
+                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                        // Sur la même ligne : la carte ne grandit pas.
+                        if !block.people.isEmpty {
+                            (Text(Image(systemName: "phone.fill")) + Text(verbatim: "  " + peopleSummary(block.people)))
+                                .textStyle(12.5, .regular, Theme.textSoft)
+                                .lineLimit(1)
+                                .accessibilityLabel("Calls with \(block.people.joined(separator: ", "))")
+                        }
+                    }
+                    .padding(.top, 1)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if isOpen {
+                if block.points.isEmpty {
+                    details(block).padding(.top, 10)
+                } else {
+                    CondensedBlockView(block: block) { opened = $0 }.padding(.top, 11)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .card(radius: 16)
+    }
+
+    /// Ancien serveur, sans « points » : tout est affiché d'un coup.
+    private func details(_ block: OverviewBlock) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SubjectsView(block: block)
+            if !block.context.isEmpty {
+                BlockContextView(links: block.context)
+            }
+            if !block.tasks.isEmpty {
+                Text("To do").textStyle(14, .bold, Theme.orange).padding(.top, 4)
+                ForEach(block.tasks.indices, id: \.self) { index in
+                    BulletRow(mark: "☐", text: block.tasks[index])
+                }
+            }
+            if !block.conversations.isEmpty {
+                Text("Conversations").textStyle(14, .bold).padding(.top, 4)
+                BlockConversationList(conversations: block.conversations) { opened = $0 }
+            }
+        }
+    }
+
+    private func peopleSummary(_ people: [String]) -> String {
+        let shown = people.prefix(2).joined(separator: ", ")
+        return people.count > 2 ? "\(shown) +\(people.count - 2)" : shown
+    }
+
     private var subtitle: String {
         guard source.hasSummaries else { return "Summaries not available yet" }
+        if !overview.isEmpty { return "Overview · \(overview.count) block\(overview.count == 1 ? "" : "s")" }
         let count = "\(conversations.count) conversation\(conversations.count == 1 ? "" : "s")"
         return source.note.map { "\(count) · \($0)" } ?? count
     }
@@ -134,6 +311,12 @@ struct DayView: View {
         let base = "\(conversation.minutes) min · \(conversation.languages.joined(separator: ", "))"
         return canOpen ? "\(base) · Open ›" : base
     }
+}
+
+/// Ce qui relance le chargement de la journée.
+private struct Load: Equatable {
+    let daysBack: Int
+    let reloads: Int
 }
 
 /// Minutes de parole par heure : transcrites, et reçues mais pas encore transcrites.
@@ -256,7 +439,8 @@ struct ConversationDetailView: View {
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: attempt) {
-            guard conversation.detail == nil, loaded == nil, let id = conversation.remoteID else { return }
+            guard conversation.detail == nil, loaded == nil, conversation.hasRemoteDetail,
+                  let id = conversation.remoteID else { return }
             loadError = nil
             for tryNumber in 1...3 {
                 do {

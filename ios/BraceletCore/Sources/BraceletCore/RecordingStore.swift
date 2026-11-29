@@ -39,6 +39,7 @@ public struct RecordingStore {
     public func delete(_ url: URL) throws {
         try FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: UploadMarker.url(for: url))
+        try? FileManager.default.removeItem(at: MusicMarker.url(for: url))
     }
 
     /// La date de modification (dernière écriture) fait foi. Un fichier NON confirmé par le serveur n'est jamais purgé.

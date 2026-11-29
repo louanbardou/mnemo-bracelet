@@ -2,7 +2,7 @@ import BraceletCore
 import SwiftUI
 
 enum SettingsRoute: String, Hashable {
-    case bracelet, recordings, diagnostics, preferences, level, usage
+    case bracelet, recordings, diagnostics, preferences, level, usage, battery, health, musicFilter, info
 }
 
 struct SettingsView: View {
@@ -30,9 +30,10 @@ struct SettingsView: View {
                     }
                     SoundSummaryCard { route = .level }
                         .padding(.bottom, 16)
-                    BatteryCard(status: status)
+                    Button { route = .battery } label: { BatteryCard(status: status) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens battery history")
                     mainButton.padding(.top, 16)
-                    statusRows.padding(.top, 16)
                     Text("While charging, recording turns off automatically.")
                         .textStyle(13, .regular, Theme.textMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,6 +57,10 @@ struct SettingsView: View {
             case .preferences: PreferencesView()
             case .level: SoundLevelView()
             case .usage: UsageHistoryView()
+            case .battery: BatteryView()
+            case .health: HealthView()
+            case .musicFilter: MusicFilterView()
+            case .info: SettingsInfoView()
             }
         }
     }
@@ -72,9 +77,10 @@ struct SettingsView: View {
         case .recording:
             Button("Stop recording") { act { bracelet.stopRecording() } }
                 .buttonStyle(CapsuleButtonStyle(fill: Theme.red))
+        // Mis en pause par le bracelet (charge, mémoire pleine) : un seul bouton, pour repartir.
         case .paused:
-            Button("Resume recording") { act { bracelet.resumeRecording() } }
-                .buttonStyle(CapsuleButtonStyle(fill: Theme.blue))
+            Button("Start recording") { act { bracelet.resumeRecording() } }
+                .buttonStyle(CapsuleButtonStyle(fill: Theme.red))
                 .disabled(status.charging)
         case .stopped:
             if !status.paired {
@@ -88,50 +94,19 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Rows
-
-    private var statusRows: some View {
-        VStack(spacing: 0) {
-            InfoRow(label: "Status", value: status.statusText)
-            rowDivider
-            InfoRow(label: "Last sync", value: lastSync)
-            rowDivider
-            InfoRow(label: "Waiting to upload", value: "\(status.pending) chunk\(status.pending == 1 ? "" : "s")")
-            rowDivider
-            InfoRow(label: "Server", value: ServerConfig.host)
-        }
-        .card()
-    }
-
     private var rowDivider: some View {
         Theme.rowDivider.frame(height: 1).padding(.horizontal, 16)
-    }
-
-    /// The uploader only knows about confirmations received since the app was launched.
-    private var lastSync: String {
-        guard let date = status.lastSync else { return "None since launch" }
-        let time = Formats.time.string(from: date)
-        if status.isSample || Calendar.current.isDateInToday(date) { return time }
-        return "\(Formats.day.string(from: date)) · \(time)"
     }
 
     // MARK: Everything the mockup does not show
 
     private var below: some View {
         VStack(spacing: 12) {
-            if status.intent == .recording {
-                Button("Pause recording") { act { bracelet.pauseRecording() } }
-                    .buttonStyle(CapsuleButtonStyle(fill: Theme.card, height: 48))
-            }
-            if status.intent == .paused {
-                Button("Stop recording") { act { bracelet.stopRecording() } }
-                    .buttonStyle(CapsuleButtonStyle(fill: Theme.red, height: 48))
-            }
             if let problem = status.connectionProblem {
                 notice(problem)
             }
             if status.intent != .recording && status.paired && !status.ready {
-                footnote("Out of range, Pause and Stop reach the bracelet only when it reconnects. Anything it captured after you tapped is discarded.")
+                footnote("Out of range, Stop reaches the bracelet only when it reconnects. Anything it captured after you tapped is discarded.")
             }
             if !status.isSample {
                 // About five seconds of audio or more still waiting on the bracelet.
@@ -147,38 +122,62 @@ struct SettingsView: View {
                         uploader.sweep()
                     }
                 }
-                if bracelet.notificationsDenied {
-                    notice("Notifications are off: no reminder will appear while the app is in the background.",
-                           icon: "bell.slash", action: "Open iOS Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                    }
-                }
             }
-            footnote("Tell the people around you and get their consent before recording. Audio is uploaded to your server through Cloudflare.")
             links
         }
         .padding(.top, 20)
     }
 
+    private typealias MenuItem = (title: String, icon: String, route: SettingsRoute)
+
+    /// Les plus consultés d'abord, puis par catégorie.
+    private static let menu: [(category: String, items: [MenuItem])] = [
+        ("Monitoring", [
+            ("Battery", "battery.75percent", .battery),
+            ("Sound level", "waveform", .level),
+            ("Diagnostics", "stethoscope", .diagnostics),
+            ("Efficiency", "chart.bar.fill", .usage),
+        ]),
+        ("Recording", [
+            ("Speaker music filter", "music.note", .musicFilter),
+            ("Recordings on this iPhone", "folder.fill", .recordings),
+            ("Synchronisation", "arrow.triangle.2.circlepath", .health),
+        ]),
+        ("Bracelet & app", [
+            ("Bracelet", "applewatch", .bracelet),
+            ("Preferences & privacy", "gearshape.fill", .preferences),
+            ("Info", "info.circle", .info),
+        ]),
+    ]
+
     private var links: some View {
-        VStack(spacing: 0) {
-            link("Sound level", .level)
-            link("Usage over time", .usage)
-            link("Bracelet", .bracelet)
-            rowDivider
-            link("Recordings on this iPhone", .recordings)
-            rowDivider
-            link("Diagnostics", .diagnostics)
-            rowDivider
-            link("Preferences & privacy", .preferences)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Self.menu, id: \.category) { group in
+                Text(group.category)
+                    .textStyle(13, .bold, Theme.textMuted)
+                    .padding(.horizontal, 4)
+                    .padding(.top, group.category == Self.menu.first?.category ? 0 : 12)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(group.items, id: \.route) { item in
+                        if item.route != group.items.first?.route { rowDivider }
+                        link(item.title, item.icon, item.route)
+                    }
+                }
+                .card()
+            }
         }
-        .card()
         .padding(.top, 4)
     }
 
-    private func link(_ title: String, _ destination: SettingsRoute) -> some View {
+    private func link(_ title: String, _ icon: String, _ destination: SettingsRoute) -> some View {
         Button { route = destination } label: {
-            HStack {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
                 Text(title).textStyle(16)
                 Spacer()
                 Text("›").textStyle(19, .regular, Theme.textMuted).accessibilityHidden(true)
@@ -214,44 +213,100 @@ struct SettingsView: View {
     }
 }
 
+/// Une grande pile, verte puis orange puis rouge ; un toucher ouvre l'historique de la batterie.
 private struct BatteryCard: View {
     let status: BraceletStatus
-    @ScaledMetric(relativeTo: .largeTitle) private var valueSize: CGFloat = 48
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(status.connectionTitle).textStyle(15.5, .regular, Theme.textSoft)
-            Text(status.batteryValue)
-                .font(.system(size: valueSize, weight: .bold))
-                .monospacedDigit()
-                .tracking(-0.5)
-                .foregroundStyle(Theme.text)
-                .padding(.top, 10)
-                .padding(.bottom, 9)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.track)
-                    if let percent = status.batteryPercent, percent > 0 {
-                        Capsule().fill(status.batteryColor)
-                            .frame(width: max(10, geometry.size.width * CGFloat(min(percent, 100)) / 100))
-                    }
-                }
-            }
-            .frame(height: 10)
-            Text(status.batteryDescription)
-                .textStyle(13, .regular, Theme.textMuted)
-                .padding(.top, 13)
+        HStack(spacing: 12) {
+            gauge
+            if status.charging { Image(systemName: "bolt.fill").font(.system(size: 15)).foregroundStyle(Theme.textMuted) }
+            Text(status.batteryValue).textStyle(22, .bold).monospacedDigit()
+            Text("›").textStyle(19, .regular, Theme.textMuted)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
-        .padding(.bottom, 20)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 64)
         .card()
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.connectionTitle)
         .accessibilityValue(status.batteryPercent.map { "Battery \($0) percent. \(status.batteryDescription)" }
                             ?? status.batteryDescription)
     }
+
+    /// Sans niveau connu, la pile vide dit pourquoi (bracelet non connecté, recherche…).
+    private var gauge: some View {
+        HStack(spacing: 3) {
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 10).stroke(Theme.textMuted, lineWidth: 2)
+                    if let percent = status.batteryPercent {
+                        if percent > 0 {
+                            RoundedRectangle(cornerRadius: 6).fill(status.batteryColor)
+                                .frame(width: max(10, (geometry.size.width - 8) * CGFloat(min(percent, 100)) / 100))
+                                .padding(4)
+                        }
+                    } else {
+                        Text(status.connectionTitle)
+                            .textStyle(13, .regular, Theme.textMuted)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .frame(height: 32)
+            RoundedRectangle(cornerRadius: 2).fill(Theme.textMuted).frame(width: 4, height: 12)
+        }
+    }
+}
+
+/// Settings > Info : l'état technique, hors de la page principale.
+private struct SettingsInfoView: View {
+    @EnvironmentObject private var bracelet: BraceletManager
+    @EnvironmentObject private var uploader: Uploader
+
+    private var status: BraceletStatus { .current(bracelet, uploader) }
+
+    var body: some View {
+        ScrollView {
+            statusRows
+                .padding(.horizontal, Theme.margin)
+                .padding(.vertical, 16)
+        }
+        .background(Theme.background)
+        .navigationTitle("Info")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+
+    // MARK: Rows
+
+    private var statusRows: some View {
+        VStack(spacing: 0) {
+            InfoRow(label: "Status", value: status.statusText)
+            rowDivider
+            InfoRow(label: "Last sync", value: lastSync)
+            rowDivider
+            InfoRow(label: "Waiting to upload", value: "\(status.pending) chunk\(status.pending == 1 ? "" : "s")")
+            rowDivider
+            InfoRow(label: "Server", value: ServerConfig.host)
+        }
+        .card()
+    }
+
+    private var rowDivider: some View {
+        Theme.rowDivider.frame(height: 1).padding(.horizontal, 16)
+    }
+
+    /// The uploader only knows about confirmations received since the app was launched.
+    private var lastSync: String {
+        guard let date = status.lastSync else { return "None since launch" }
+        let time = Formats.time.string(from: date)
+        if status.isSample || Calendar.current.isDateInToday(date) { return time }
+        return "\(Formats.day.string(from: date)) · \(time)"
+    }
+
 }
 
 private struct InfoRow: View {

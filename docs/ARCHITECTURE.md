@@ -19,3 +19,12 @@ Security: LE Secure Connections "Just Works" (no screen or keys, so the first pa
 
 ## Server
 `server.py` (standard library) receives files; `worker.py` runs FireRedVAD without network access; `transcribe.py` sends only detected speech to Whisper and writes the journal; `ask_server.py` serves the agent (Claude with three read-only tools, citations checked), the Day views and the optional external AI access, in a systemd sandbox. Two separate keys: upload and read. Audio is never exposed to the AI endpoints.
+
+## Optional parts
+- **Activity journal** (`life/`, then `life.py`): a Mac export, read by Ask through small read-only tools. See [SMARTER.md](SMARTER.md).
+- **Day** (`chapters.py`, `reconcile.py`): blocks for past days, linked to calls and matching items from the journal.
+- **Web in Ask** (`websearch.py`): a separate run that sees the question only, never the journals.
+- **Task queue** (`tasks.py`, `taskqueue/`): its own service user; the outside agent gets the request and a few short facts.
+- **Deleting** (`deletion.py`): hidden content goes to a bin; audio files stay.
+- **Music** (`spotify.py`, `songfilter.py`, and `MusicCut.swift` in the app) and **health checks** (`health.py`, `life/health_watch.py`).
+

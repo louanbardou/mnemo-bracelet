@@ -105,6 +105,11 @@ final class BraceletManager: NSObject, ObservableObject {
     private var reported: [String: Int] = (UserDefaults.standard.dictionary(forKey: "reportedFrames") as? [String: Int]) ?? [:]
     private var lastGateUptime: TimeInterval = -.infinity
     private var batteryReading: Int?
+    /// Cycles de la batterie, gardés sur l'iPhone.
+    @Published private(set) var batteryLog = BatteryHistoryFile.load()
+    /// Vrai dès qu'un message du bracelet a dit s'il est sur USB ; sans cela, la mesure n'est pas enregistrée.
+    private var powerKnown = false
+    private var unpluggedAt = Date.distantPast
     /// Vitesse de réception, en multiple du temps réel.
     @Published private(set) var speed = 0.0
     @Published private(set) var bestCatchUp = 0.0
@@ -126,6 +131,7 @@ final class BraceletManager: NSObject, ObservableObject {
 
     let store: RecordingStore?
     let uploader = Uploader()
+    let musicFilter = MusicFilter()
     private var ticks = 0
     private var lastPeriodic: TimeInterval = -.infinity
     private var central: CBCentralManager!
@@ -175,6 +181,7 @@ final class BraceletManager: NSObject, ObservableObject {
         for (key, value) in saved {
             if let id = UInt32(key) { session?.cuts[id] = Date(timeIntervalSince1970: value) }
         }
+        uploader.musicFilter = musicFilter
         uploader.closedSegments = { [weak self] in
             guard let self else { return [] }
             let all = (try? self.store?.segmentURLs()) ?? []
@@ -443,13 +450,14 @@ final class BraceletManager: NSObject, ObservableObject {
     func appBecameActive() {
         RecordingNotifier.clear()
         purge()
+        musicFilter.sample(force: true)
         uploader.sweep()
         Task { notificationsDenied = await RecordingNotifier.isDenied() }
     }
 
     func appEnteredBackground() {
         if intent == .recording {
-            RecordingNotifier.show("L'audio du bracelet est enregistré et envoyé à votre serveur. Ouvrez l'app pour mettre en pause.")
+            RecordingNotifier.show("L'audio du bracelet est enregistré et envoyé à votre serveur. Ouvrez l'app pour l'arrêter.")
         }
     }
 
@@ -478,6 +486,7 @@ final class BraceletManager: NSObject, ObservableObject {
                     self.activeSegment = nil
                     self.recordingsRevision += 1
                     self.purge()
+                    self.musicFilter.sample(force: true)
                     self.uploader.sweep()
                 }
             })
@@ -562,6 +571,20 @@ final class BraceletManager: NSObject, ObservableObject {
         }
     }
 
+    /// La première minute après le débranchement est ignorée : la valeur peut dater d'avant la charge.
+    private func logBattery() {
+        guard powerKnown, !usbPowered, let percent = batteryReading, Date().timeIntervalSince(unpluggedAt) > 60 else { return }
+        updateBatteryLog { $0.record(percent: percent, at: Date()) }
+    }
+
+    private func updateBatteryLog(_ change: (inout BatteryLog) -> Void) {
+        var log = batteryLog
+        change(&log)
+        guard log != batteryLog else { return }
+        batteryLog = log
+        BatteryHistoryFile.save(log)
+    }
+
     private func discover(_ p: CBPeripheral) {
         link = .discovering
         p.discoverServices([Self.audioService, Self.batteryService])
@@ -575,6 +598,7 @@ final class BraceletManager: NSObject, ObservableObject {
         batteryReading = nil
         batteryPercent = nil
         usbPowered = false
+        powerKnown = false
         charging = false
         sentAck = nil
     }
@@ -712,6 +736,8 @@ extension BraceletManager: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        // Chaque réveil par le bracelet est l'occasion de relever la sortie audio (au plus toutes les 5 s).
+        musicFilter.sample()
         if c.uuid == Self.linkSettings {
             let b = [UInt8](c.value ?? Data())
             if error == nil, b.count == 6 {
@@ -726,10 +752,17 @@ extension BraceletManager: @preconcurrency CBPeripheralDelegate {
             // 255 : le bracelet n'a pas de mesure valable.
             batteryReading = c.value?.first.map(Int.init).flatMap { $0 <= 100 ? $0 : nil }
             batteryPercent = usbPowered ? nil : batteryReading
+            logBattery()
             return
         }
         guard c.uuid == Self.audioData, error == nil, let value = c.value,
               let packet = AudioPacket(value) else { return }
+        if packet.usbPowered {
+            if !powerKnown || !usbPowered { updateBatteryLog { $0.close() } }
+        } else if usbPowered {
+            unpluggedAt = Date()
+        }
+        powerKnown = true
         usbPowered = packet.usbPowered
         boardGating = packet.gating
         noteListening(packet)
@@ -766,5 +799,19 @@ extension BraceletManager: @preconcurrency CBPeripheralDelegate {
         acknowledgeIfDue()
         perform { try session?.closeIfIdle(now: Date()) }
         periodicWork()
+    }
+}
+
+private enum BatteryHistoryFile {
+    static let url = URL.applicationSupportDirectory.appendingPathComponent("battery-cycles.json")
+
+    static func load() -> BatteryLog {
+        (try? JSONDecoder().decode(BatteryLog.self, from: Data(contentsOf: url))) ?? BatteryLog()
+    }
+
+    static func save(_ log: BatteryLog) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Lisible en arrière-plan, écran verrouillé.
+        try? JSONEncoder().encode(log).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

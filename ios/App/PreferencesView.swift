@@ -32,7 +32,7 @@ struct PreferencesView: View {
             }
             .listRowBackground(Theme.card)
             Section("How recording works") {
-                Text("With no iPhone in range, the bracelet keeps recording and holds about 11 minutes. Pause and Stop turn its microphone off; out of range, it only stops when it reconnects, and what it captured after you tapped is discarded. While charging, recording turns off automatically. The bracelet has no recording light: this app is what shows that the microphone is on.")
+                Text("With no iPhone in range, the bracelet keeps recording and holds about 11 minutes. Stop turns its microphone off; out of range, it only stops when it reconnects, and what it captured after you tapped is discarded. While charging, recording turns off automatically. The bracelet has no recording light: this app is what shows that the microphone is on.")
                 if bracelet.notificationsDenied {
                     Text("Notifications are off: no reminder will appear while the app is in the background. Turn them on in iOS Settings.")
                         .foregroundStyle(Theme.redBright)

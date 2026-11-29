@@ -45,7 +45,7 @@ struct UsageHistoryView: View {
             }
             .padding(Theme.margin)
         }
-        .darkList(title: "Usage over time")
+        .darkList(title: "Efficiency")
         .task {
             while !Task.isCancelled {
                 await load()

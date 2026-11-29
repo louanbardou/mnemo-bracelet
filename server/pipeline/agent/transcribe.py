@@ -17,7 +17,7 @@ Also writes one Markdown journal per day (Europe/Paris) in $DATA/journal/.
 import datetime as dt, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request, uuid, wave
 from pathlib import Path
 import numpy as np
-import journal
+import deletion, journal
 
 DATA = journal.DATA
 API = "https://api.groq.com/openai/v1"
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS sent(path TEXT NOT NULL, a REAL NOT NULL, sent_at REA
 CREATE TABLE IF NOT EXISTS groq_usage(at REAL NOT NULL, kind TEXT NOT NULL, seconds REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS summaries(conversation_id INTEGER PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
   tasks TEXT NOT NULL, lines INTEGER NOT NULL, at REAL NOT NULL);
-"""
+""" + deletion.SCHEMA
 
 
 class Wait(Exception):
@@ -76,7 +76,7 @@ def waiting_regions(db, since):
     return db.execute(
         "SELECT s.path, s.a, s.b, s.start_ms, s.end_ms, g.processed_at FROM speech s JOIN segments g ON g.path=s.path "
         "LEFT JOIN sent t ON t.path=s.path AND t.a=s.a WHERE t.path IS NULL AND g.status='vad_done' AND g.start_ms>=? "
-        "ORDER BY s.start_ms", (since,)).fetchall()
+        f"AND NOT {deletion.IN_DELETED} ORDER BY s.start_ms", (since,)).fetchall()
 
 
 def next_chunk(db, since, now_ms, flush=False):
@@ -174,7 +174,13 @@ def store(db, group, lines, billed):
     """One transaction: append to the neighbouring conversation or create one, and mark regions done."""
     first, last = group[0][3], max(r[4] for r in group)
     with db:
+        db.execute("BEGIN IMMEDIATE")  # no deletion between the choice of the conversation and the insert
+        kept = [r for r in group if not deletion.overlaps_deleted(db, r[3], r[4])]
+        if len(kept) != len(group):  # deleted while Whisper was working
+            lines = [u for u in lines if not deletion.overlaps_deleted(db, u["start_ms"], u["end_ms"])
+                     and any(r[3] <= u["start_ms"] <= r[4] for r in kept)]
         if lines:
+            first, last = kept[0][3], max(r[4] for r in kept)
             row = db.execute("SELECT id FROM conversations WHERE ? - end_ms <= ? AND start_ms - ? <= ? ORDER BY end_ms DESC LIMIT 1",
                              (first, GAP_MS, last, GAP_MS)).fetchone()
             cid = row[0] if row else db.execute("INSERT INTO conversations(start_ms,end_ms) VALUES(?,?)", (first, last)).lastrowid
@@ -186,6 +192,11 @@ def store(db, group, lines, billed):
 
 
 def write_day(db, day):
+    with journal.files_lock():
+        _write_day(db, day)
+
+
+def _write_day(db, day):
     lo, hi = journal.day_bounds(day)
     out = [f"# {day}", ""]
     for cid, start, end in db.execute("SELECT id,start_ms,end_ms FROM conversations WHERE start_ms>=? AND start_ms<? ORDER BY start_ms", (lo, hi)):
@@ -230,6 +241,9 @@ def summarise(db, now_ms, flush=False):
         except Exception:
             title, summary, tasks = text[:40], "", []
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            if text != "\n".join(r[0] for r in db.execute("SELECT text FROM utterances WHERE conversation_id=? ORDER BY start_ms", (cid,))):
+                continue  # deleted or changed while the model was writing
             db.execute("INSERT OR REPLACE INTO summaries VALUES(?,?,?,?,?,?)", (cid, title, summary, json.dumps(tasks), n, time.time()))
         write_day(db, journal.when(start)[:10])
         print(f"resume: conversation {cid} ({n} phrases)", flush=True)
@@ -239,6 +253,7 @@ def run_once(db, flush=False):
     since = enabled_since()
     if since is None:
         return
+    deletion.skip_deleted(db)
     while True:
         group = next_chunk(db, since, time.time() * 1000, flush)
         if not group:

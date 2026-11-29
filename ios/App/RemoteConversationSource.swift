@@ -1,9 +1,10 @@
+import BraceletCore
 import Foundation
 import SwiftUI
 
 /// « Ask » : la question part au serveur (/bracelet/api/ask sur votre serveur), où l'agent cherche dans le journal.
 /// « Day » : le journal du serveur, heure par heure (jour à l'heure de Paris).
-struct RemoteConversationSource: ConversationDataSource {
+struct RemoteConversationSource: ConversationDataSource, MuseSender {
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -32,6 +33,24 @@ struct RemoteConversationSource: ConversationDataSource {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    /// État des synchronisations (même clé de lecture que Day).
+    func health() async throws -> HealthReport {
+        var request = URLRequest(url: URL(string: Self.base + "health")!, timeoutInterval: 20)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .dataNotAllowed {
+            throw HealthFetchError.offline
+        } catch {
+            throw HealthFetchError.network
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, let report = try? HealthReport.decode(data) else { throw HealthFetchError.server(status) }
+        return report
+    }
+
     private struct DayReply: Decodable {
         struct Hour: Decodable {
             let hour: Int; let transcribed_s: Double; let waiting_s: Double
@@ -42,23 +61,45 @@ struct RemoteConversationSource: ConversationDataSource {
             let id: Int; let start_ms: Double; let minutes: Int
             let languages: [String]; let title: String; let summary: String
         }
+        struct Block: Decodable {
+            let period: String; let title: String; let start_ms: Int; let end_ms: Double
+            let subjects: [String]; let tasks: [String]; let conversation_ids: [Int]; let recap: String?
+            // Facultatifs, et tolérants : une forme inattendue ne fait pas échouer la journée.
+            let elements: Lenient<[BlockElement]>?
+            let context: Lenient<LossyArray<ContextLink>>?
+            let people: Lenient<LossyArray<String>>?
+            let points: Lenient<[BlockPoint]>?
+        }
         let hours: [Hour]
+        let overview: [Block]?
         let conversations: [Item]
         let waiting_s: Double
         let transcribed_until_ms: Double?
     }
 
     func report(on day: Date) async -> DayReport {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = TimeZone(identifier: "Europe/Paris")
-        format.dateFormat = "yyyy-MM-dd"
+        let date = ParisDay.string(from: day)
         do {
-            let reply = try await get("day?date=" + format.string(from: day), as: DayReply.self)
+            let reply = try await get("day?date=" + date, as: DayReply.self)
+            let conversations = reply.conversations.map {
+                Conversation(start: Date(timeIntervalSince1970: $0.start_ms / 1000), title: $0.title, summary: $0.summary,
+                             minutes: $0.minutes, languages: $0.languages, detail: nil, remoteID: $0.id)
+            }
             return DayReport(
-                conversations: reply.conversations.map {
-                    Conversation(start: Date(timeIntervalSince1970: $0.start_ms / 1000), title: $0.title, summary: $0.summary,
-                                 minutes: $0.minutes, languages: $0.languages, detail: nil, remoteID: $0.id)
+                conversations: conversations,
+                // Un bloc fait uniquement de bruit n'est pas affiché.
+                overview: (reply.overview ?? []).filter { !$0.subjects.isEmpty }.map { block in
+                    OverviewBlock(period: block.period, title: block.title,
+                                  start: Date(timeIntervalSince1970: Double(block.start_ms) / 1000),
+                                  end: Date(timeIntervalSince1970: block.end_ms / 1000),
+                                  recap: block.recap ?? block.subjects.joined(separator: " · "),
+                                  subjects: block.subjects, tasks: block.tasks,
+                                  conversations: conversations.filter { block.conversation_ids.contains($0.remoteID ?? -1) },
+                                  elements: block.elements?.value ?? [],
+                                  context: block.context?.value?.elements ?? [],
+                                  people: block.people?.value?.elements ?? [],
+                                  points: BlockPoint.usable(block.points?.value, subjectCount: block.subjects.count),
+                                  startMs: block.start_ms, day: date)
                 },
                 hours: reply.hours.map {
                     HourActivity(hour: $0.hour, transcribedSeconds: $0.transcribed_s, waitingSeconds: $0.waiting_s,
@@ -71,6 +112,23 @@ struct RemoteConversationSource: ConversationDataSource {
             NSLog("mnemo day error: %@", String(describing: error))
             return DayReport(conversations: [], failure: error.localizedDescription)
         }
+    }
+
+    func delete(_ target: DeletionTarget) async throws -> Int {
+        var request = URLRequest(url: URL(string: Self.base + "delete")!, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try target.body()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch {
+            NSLog("mnemo delete error: %@", String(describing: error))
+            throw DeletionFailure.network
+        }
+        return try DeletionTarget.deletedCount(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
     private struct HistoryReply: Decodable {
@@ -125,13 +183,31 @@ struct RemoteConversationSource: ConversationDataSource {
         let error: String?
     }
 
-    func ask(_ question: String) async throws -> AskExchange {
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: 210)
+    /// Publie le texte tel quel pour l'agent externe. Seul un 202 vaut réception.
+    func send(clientID: String, request text: String) async throws {
+        var request = URLRequest(url: URL(string: Self.base + "task")!, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["question": question])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["client_id": clientID, "request": text])
+        let response: URLResponse
+        do {
+            (_, response) = try await Self.session.data(for: request)
+        } catch {
+            throw MuseSendFailure(status: nil)
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        guard status == 202 else { throw MuseSendFailure(status: status) }
+    }
+
+    func ask(_ question: String, web: Bool) async throws -> AskExchange {
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: AskWeb.timeout)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try AskWeb.body(question: question, web: web)
         let configuration = URLSessionConfiguration.ephemeral // ni cache ni cookies sur le disque
+        configuration.timeoutIntervalForRequest = AskWeb.timeout
         let (data, response) = try await URLSession(configuration: configuration).data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let reply = try? JSONDecoder().decode(Reply.self, from: data)
@@ -149,8 +225,7 @@ struct RemoteConversationSource: ConversationDataSource {
             .replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: "://", with: ":⁄⁄")
         let warning = (reply.unsupported ?? false) ? "\n\nNo source supports this answer: don’t rely on it." : ""
         let quotes = (reply.sources ?? []).map {
-            Quote(when: String($0.time_paris.dropLast(3)) + ($0.uncertain_transcription == true ? " · uncertain" : ""),
-                  text: "“\($0.text)”")
+            Quote(timeParis: $0.time_paris, text: $0.text, uncertain: $0.uncertain_transcription == true)
         }
         return AskExchange(question: question, answer: safe + warning, sources: quotes)
     }

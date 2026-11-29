@@ -16,11 +16,12 @@ It's still a student project: rough in places, but it works and it's honestly so
 
 ## What's inside
 - **The bracelet**: a XIAO nRF52840 Sense + a small I2S mic. My own firmware: it skips silence (you can tune how much), compresses with Opus, sends over encrypted Bluetooth, and keeps the audio if your phone is out of range.
-- **The app** (SwiftUI): your day hour by hour, a live sound level with sliders, a little funnel showing how much you listen / send / keep, and an "Ask" tab.
+- **The app** (SwiftUI): your day in a few blocks, swipe to delete, a live sound level with sliders, a battery gauge, a little funnel showing how much you listen / send / keep, and an "Ask" tab.
+- **Optional extras**: a Mac export that gives Ask your calendar, calls and messages; web search in Ask; a task queue for an outside agent; health alerts; and filters that drop music (Spotify) instead of treating it as a conversation.
 - **The server** (Python): stores everything, finds the speech (FireRedVAD), transcribes it (Whisper on Groq), writes a daily journal and lets you search it. You can even let another AI read it with a password.
 
 ## Make it smarter
-On its own it only knows what it heard. Add your calendar, calls, messages, mail and more and it can put names and context on it. **[What to export and how the model reads it →](docs/SMARTER.md)** (a guide: that code isn't in this repo yet)
+On its own it only knows what it heard. Add your calendar, calls, messages, mail and more and it can put names and context on it. **[What to export and how the model reads it →](docs/SMARTER.md)** (the guide) · **[The Mac export, ready to configure →](life/README.md)**
 
 ## Build yours
 1. Get the parts → **[Hardware list + wiring](docs/HARDWARE.md)**
@@ -33,18 +34,21 @@ On its own it only knows what it heard. Add your calendar, calls, messages, mail
 - iPhone → server → transcription → journal
 - keeping audio while disconnected (tested from a Mac)
 - the silence filter (still tweaking it)
+- on my own setup: the Mac export, Day with calls and context, deleting, the speaker music filter
 
 **Not tested yet**
 - running on battery, and how long it lasts
 - the app in the background / with the screen locked
 - catching up after a disconnection with the iPhone
 - my latest power-saving changes (no idea yet how much they save)
-- the build guide and server install script on a fresh machine (tell me where it breaks!)
+- the build guide, the server install script and the Mac export on a fresh machine (tell me where it breaks!)
+- this cleaned copy as a whole: it builds and tests pass, but I don't run it myself
 
 **Known quirks**
 - typing and other long noises get through the silence filter
 - Whisper sometimes invents a word out of a short noise
-- no "forget this" button, no backup, no auto-delete yet
+- deleting from Day hides content and keeps it in a bin; the audio files stay. No backup, no auto-delete yet
+- the speaker music filter deletes audio for good, including anything said over the music
 - some comments and app messages are still in French
 - the bracelet still shows up as `Bracelet-test` over Bluetooth
 

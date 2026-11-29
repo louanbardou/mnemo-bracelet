@@ -17,6 +17,8 @@ final class Uploader: NSObject, ObservableObject {
     /// Fournit les fichiers terminés (jamais celui en cours d'écriture).
     var closedSegments: () -> [URL] = { [] }
     var backgroundCompletion: (() -> Void)?
+    /// Examine chaque segment avant son premier envoi.
+    var musicFilter: MusicFilter?
 
     private let token = (Bundle.main.object(forInfoDictionaryKey: "BraceletUploadToken") as? String) ?? ""
     private var session: URLSession!
@@ -62,9 +64,15 @@ final class Uploader: NSObject, ObservableObject {
             let running = Set(await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
                 .compactMap(\.taskDescription))
             // Les plus anciens d'abord, quelques-uns à la fois ; la suite part au fil des confirmations.
-            for url in waiting.reversed().filter({ !running.contains($0.lastPathComponent) })
-                .prefix(max(0, 4 - running.count)) {
-                guard let data = try? Data(contentsOf: url) else { continue }
+            var free = max(0, 4 - running.count)
+            var rewritten = false
+            for url in waiting.reversed().filter({ !running.contains($0.lastPathComponent) }) {
+                guard free > 0 else { break }
+                let decision = await musicFilter?.check(url) ?? .send
+                if decision == .offline { break }
+                if decision == .removed { rewritten = true }
+                guard decision == .send, let data = try? Data(contentsOf: url) else { continue }
+                free -= 1
                 var request = URLRequest(url: Self.base.appendingPathComponent(url.lastPathComponent))
                 request.httpMethod = "PUT"
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -75,6 +83,11 @@ final class Uploader: NSObject, ObservableObject {
                 task.resume()
             }
             sweeping = false
+            if rewritten {
+                // Les parties gardées partent tout de suite.
+                revision += 1
+                sweep()
+            }
         }
     }
 
@@ -92,6 +105,7 @@ final class Uploader: NSObject, ObservableObject {
             lastError = nil
             revision += 1
             sweep()
+            HealthMonitor.shared.refreshIfDue()  // l'app est réveillée : l'occasion de vérifier le reste
         } else {
             // Pas de nouvel essai immédiat : le prochain balayage (minuterie, nouveau segment, retour dans l'app) s'en charge.
             switch status {

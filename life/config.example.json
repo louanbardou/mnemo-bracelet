@@ -1,0 +1,9 @@
+{
+ "ssh": "",
+ "remote_dir": "/var/lib/mnemo-life",
+ "health_path": "/var/lib/bracelet/health.json",
+ "vault": "",
+ "zoom": "~/Documents/Zoom",
+ "git_authors": "",
+ "git_skip": []
+}

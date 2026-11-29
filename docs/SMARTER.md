@@ -4,7 +4,7 @@ With the bracelet alone, Mnemo only knows what the microphone heard. It hears "o
 
 This page explains what I export, where the data lives on a Mac, and how the model reads it.
 
-**Heads up:** this repo does not contain the code for this part yet. My version is tied to my own machines. What follows is the recipe, with enough detail to write your own.
+The Mac export is in [`life/`](../life/README.md). Read its security section before installing. This page explains the choices behind it, so you can adapt it or write your own.
 
 ## The idea
 

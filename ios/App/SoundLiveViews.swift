@@ -17,11 +17,14 @@ struct SoundMeter: View {
     let sample: SoundSample
     let gating: Bool
     var compact = false
+    @EnvironmentObject private var musicFilter: MusicFilter
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-            Text(!gating ? "Sending everything" : sample.open ? "Sending sound" : "Silence · not sending")
-                .textStyle(compact ? 16 : 18, .bold, sample.open || !gating ? Theme.green : Theme.textMuted)
+            let music = musicFilter.deletingNow
+            Text(music ? "Music playing · not sending"
+                 : !gating ? "Sending everything" : sample.open ? "Sending sound" : "Silence · not sending")
+                .textStyle(compact ? 16 : 18, .bold, !music && (sample.open || !gating) ? Theme.green : Theme.textMuted)
             Text("\(Int(SoundScale.decibels(sample.sound.level))) dB").textStyle(compact ? 30 : 44, .bold)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -76,7 +79,16 @@ struct SoundHistoryChart: View {
 /// En haut de Settings : l'essentiel en direct, et « See more » vers la page Sound level.
 struct SoundSummaryCard: View {
     @EnvironmentObject private var bracelet: BraceletManager
+    @EnvironmentObject private var musicFilter: MusicFilter
     let seeMore: () -> Void
+
+    /// Sans mesure en direct, la ligne n'a de sens que si un enregistrement est demandé.
+    private var musicWithoutLevel: Bool {
+        #if DEBUG
+        if DebugOptions.sampleData { return musicFilter.deletingNow }
+        #endif
+        return musicFilter.deletingNow && bracelet.intent == .recording
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -84,7 +96,8 @@ struct SoundSummaryCard: View {
                 SoundMeter(sample: last, gating: bracelet.boardGating, compact: true)
                 SoundHistoryChart(samples: bracelet.soundHistory).frame(height: 90)
             } else {
-                Text("Sound level").textStyle(16, .bold)
+                Text(musicWithoutLevel ? "Music playing · not sending" : "Sound level")
+                    .textStyle(16, .bold, musicWithoutLevel ? Theme.textMuted : Theme.text)
                 Text("The live level appears while the bracelet is connected and recording.")
                     .textStyle(14, .regular, Theme.textSoft)
             }

@@ -73,8 +73,8 @@ struct BraceletStatus {
             if !ready { return "Out of range · bracelet keeps recording" }
             return receivingAudio ? "Listening" : "Armed · no audio received"
         case .paused:
-            if charging { return "Charging · paused" }
-            return ready ? "Paused" : "Paused · out of range"
+            if charging { return "Charging · stopped" }
+            return ready ? "Stopped" : "Stopped · out of range"
         case .stopped:
             if bluetoothOff { return "Bluetooth unavailable" }
             if !paired { return "No bracelet" }
@@ -94,7 +94,7 @@ struct BraceletStatus {
             case .listening: return "REC"
             case .noAudio: return "NO AUDIO"
             case .outOfRange: return "REC · OUT OF RANGE"
-            case .paused: return "PAUSED"
+            case .paused: return "STOPPED"
             case .disconnected: return "OFFLINE"
             }
         }
@@ -113,7 +113,7 @@ struct BraceletStatus {
             case .listening: return "Recording"
             case .noAudio: return "Recording armed, no audio received"
             case .outOfRange: return "Recording, bracelet out of range and keeping the audio"
-            case .paused: return "Recording paused"
+            case .paused: return "Recording stopped"
             case .disconnected: return "Bracelet not connected, not recording"
             }
         }
@@ -196,7 +196,7 @@ enum EnglishText {
 }
 
 /// The status dot shown at the top right of every screen. Colour, shape and a short label all differ between
-/// states. While a session exists it opens pause/resume/stop; otherwise it leads to Settings.
+/// states. While a session exists it opens stop/start; otherwise it leads to Settings.
 struct RecordingIndicator: View {
     @EnvironmentObject private var bracelet: BraceletManager
     @EnvironmentObject private var uploader: Uploader
@@ -213,12 +213,11 @@ struct RecordingIndicator: View {
             Menu {
                 if !status.isSample {
                     if status.intent == .recording {
-                        Button("Pause recording", systemImage: "pause.fill") { bracelet.pauseRecording() }
+                        Button("Stop recording", systemImage: "stop.fill", role: .destructive) { bracelet.stopRecording() }
                     } else {
-                        Button("Resume recording", systemImage: "record.circle") { bracelet.resumeRecording() }
+                        Button("Start recording", systemImage: "record.circle") { bracelet.resumeRecording() }
                             .disabled(status.charging)
                     }
-                    Button("Stop recording", systemImage: "stop.fill", role: .destructive) { bracelet.stopRecording() }
                 }
                 Button("Open Settings", systemImage: "gearshape", action: openSettings)
             } label: {

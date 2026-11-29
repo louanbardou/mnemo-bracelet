@@ -70,7 +70,38 @@ Enable **Developer Mode** on the iPhone, select it in Xcode, Run. The two tokens
 **Success:** Start recording, speak for a few sentences, and they appear in the **Day** tab a few minutes later.
 
 ## 10. Tune
-Settings → Sound level: margin above the ambient level, optional minimum level, minimum sound duration. Compare with Settings → Usage over time (listening → sent → kept).
+Settings → Sound level: margin above the ambient level, optional minimum level, minimum sound duration. Compare with Settings → Efficiency (listening → sent → kept).
 
 ## 11. External AI access (optional, read it twice)
 On the server: `mnemo-ia newpassword && mnemo-ia days 30`. The AI uses `https://YOUR-HOST/mnemo/ia/`, user `ia`, HTTP Basic. `mnemo-ia off` closes it. Anyone with the password can read the allowed period of your journal.
+
+## 12. Optional features
+
+Get the base working first. Then run the installer again with the options you want:
+
+```bash
+sudo ./server/install.sh <your-linux-user> [--overview] [--health] [--life] [--spotify] [--songfilter] [--tasks]
+```
+
+⚠️ Like the base install, these have **not** been tried on a fresh machine. A failing option only prints a warning.
+
+| Option | What you get | What you still have to do |
+|---|---|---|
+| `--overview` | past days summed up in a few blocks, written at night | Groq key (step 6) |
+| `--health` | checks every 5 minutes, shown in the app | nothing |
+| `--life` | folder for your activity journal | set up the Mac export: [life/README.md](../life/README.md). Its SSH user must be the service user |
+| `--spotify` | remembers what played and where | see below. Implies `--life` |
+| `--songfilter` | moves lyrics heard during playback to a bin | implies `--spotify` |
+| `--tasks` | the "M" box in Ask: a queue your own outside agent polls | [TASKS_API.md](TASKS_API.md) |
+
+**Web search in Ask** needs no option: it uses the Claude setup of step 7.
+
+**Spotify.** Create your own app in the Spotify developer dashboard with the redirect URI `http://127.0.0.1:8888/callback`. On the server, write `/var/lib/mnemo-life/spotify.json` (owner: the service user, mode 600) with `client_id` and `client_secret`. Then, on your computer (needs `numpy`): `python3 server/pipeline/agent/spotify.py auth <user>@<server>`.
+
+**Know what the music filters do before turning them on.**
+- The *song filter* assumes you rarely talk over music. It keeps lines that look like an appointment or a real conversation, and it can be wrong. Removed lines go to a bin.
+- The *speaker music filter* in the app (off by default: Settings → Speaker music filter; it needs `--spotify`) **deletes the audio for good** while Spotify plays on anything other than the iPhone or AirPods, including whatever you say over it.
+
+**Language and time zone.** Times assume Europe/Paris. Overview prompts and some notes and notifications are still in French.
+
+**Task queue behind a proxy.** The lockout trusts the `CF-Connecting-IP` header. Without Cloudflare, make your proxy overwrite it. Never expose port 3019 directly.

@@ -1,6 +1,6 @@
 """Journal database: conversations, utterances, keyword + meaning search. Used by the
 transcription step (writes) and by the agent tools (read only)."""
-import datetime as dt, os, re, sqlite3
+import contextlib, datetime as dt, fcntl, os, re, sqlite3
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -32,6 +32,17 @@ CREATE TRIGGER IF NOT EXISTS u_au AFTER UPDATE OF text ON utterances BEGIN
   INSERT INTO utterances_fts(utterances_fts, rowid, text) VALUES('delete', old.id, old.text);
   INSERT INTO utterances_fts(rowid, text) VALUES (new.id, new.text); END;
 """
+
+
+@contextlib.contextmanager
+def files_lock():
+    """One writer of the day files at a time, across services: what is read under the lock is what gets written,
+    so that an older text (since deleted) can never be written last."""
+    folder = DATA / "journal"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def connect(readonly=False):
@@ -68,7 +79,8 @@ def index_missing(db, batch=32):
             return
         vectors = embed([r[1] for r in rows], "passage")
         with db:
-            db.executemany("UPDATE utterances SET embedding=? WHERE id=?", [(v.tobytes(), r[0]) for r, v in zip(rows, vectors)])
+            db.executemany("UPDATE utterances SET embedding=? WHERE id=? AND text=?",  # the id may be another line's by now
+                           [(v.tobytes(), r[0], r[1]) for r, v in zip(rows, vectors)])
 
 
 def add_conversation(db, utterances):
