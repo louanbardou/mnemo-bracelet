@@ -19,6 +19,9 @@ It's still a student project: rough in places, but it works and it's honestly so
 - **The app** (SwiftUI): your day hour by hour, a live sound level with sliders, a little funnel showing how much you listen / send / keep, and an "Ask" tab.
 - **The server** (Python): stores everything, finds the speech (FireRedVAD), transcribes it (Whisper on Groq), writes a daily journal and lets you search it. You can even let another AI read it with a password.
 
+## Make it smarter
+On its own it only knows what it heard. Add your calendar, calls, messages, mail and more and it can put names and context on it. **[What to export and how the model reads it →](docs/SMARTER.md)** (a guide: that code isn't in this repo yet)
+
 ## Build yours
 1. Get the parts → **[Hardware list + wiring](docs/HARDWARE.md)**
 2. Follow the steps → **[Build guide](docs/BUILD.md)**
